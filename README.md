@@ -13,14 +13,15 @@ SOCRadar alarm status ◀──────────── optional ◀──
 The connector runs on your side, next to DFIRe (Docker or Python). Nothing has to be installed in
 SOCRadar, and DFIRe needs no plugin: the connector uses the REST APIs of both.
 
-Tested with DFIRe 1.19.2 and 1.20.0.
+Tested with DFIRe 1.20.0 (a pre-release version of the connector also with 1.19.2).
 
 ## Setup, step by step
 
 ### 1. SOCRadar: API key and company ID
 
 1. In the SOCRadar platform, open **Settings → API & Integrations → API Options**.
-2. Copy the **company API key**.
+2. Copy the **company API key**. Your license must include the **Incident API** (XTI Professional,
+   Enterprise or Premium, ASM Ultimate, BP Ultimate, Advanced Dark Web Ultimate).
 3. Note your **company ID**: the number in the platform URL, `/app/company/<id>/...`.
 
 Only if you will turn on write-back (step 5): the key's user needs the right to change alarm status.
@@ -57,7 +58,9 @@ Fill in at least these four values in `.env`:
 | `DFIRE_URL` | DFIRe URL from step 2 (not `localhost` when the connector runs in Docker) |
 | `DFIRE_API_KEY` | DFIRe API key from step 2 |
 
-Everything else has a default; see [Settings](#settings).
+Everything else has a default; see [Settings](#settings). Put a value with spaces or JSON in
+single quotes, e.g. `DFIRE_CASE_TYPE='Ransomware Attack Incident'`: both Docker Compose and the
+shell (`set -a; . ./.env`) read it that way.
 
 ### 4. Try it, then run it
 
@@ -106,14 +109,14 @@ connector itself closed).
 | Indeterminate, Autoclosed, none | RESOLVED |
 
 Change it with `DFIRE_VERDICT_STATUS_MAP`. With write-back off (the default) the connector only
-logs what it would change, and applies those changes once you turn it on.
+logs what it would change (once per change and run), and applies those changes once you turn it on.
 
 ### 6. Optional: a DFIRe rule as a last guard against duplicates
 
 The connector itself does not open a second case for an alarm (see [No duplicate cases](#no-duplicate-cases)).
 If you run more than one connector against the same DFIRe, also turn on DFIRe's deduplication on
-the attribute `socradar_alarm_id` (**Settings → Automation → Deduplication**, attribute key
-`socradar_alarm_id`). A second case for the same alarm is then added to the open first case.
+the attribute `socradar_alarm_id`: **Settings → Automation**, turn on **Deduplicate new cases**,
+select **Matching attribute values for keys** with the key `socradar_alarm_id`, and save. A second case for the same alarm is then added to the open first case.
 This setting applies to the whole DFIRe installation, so the connector leaves it to you.
 
 ## What the case contains
@@ -148,7 +151,8 @@ connector with the list of playbooks to choose from.
 | fraud, card | Financial Fraud Incident |
 | cloud, bucket | Cloud Security Incident |
 
-Override with `DFIRE_CASE_TYPE_MAP`, e.g. `{"phishing": "My Phishing Playbook", "cve": 3}`.
+Override with `DFIRE_CASE_TYPE_MAP`, e.g.
+`DFIRE_CASE_TYPE_MAP='{"phishing": "My Phishing Playbook", "cve": 3}'`.
 
 **Indicators** (`DFIRE_PUSH_INDICATORS=true`). Taken from the alarm's details by alarm type, added
 with source `imported`, the configured TLP and a reference to the alarm:

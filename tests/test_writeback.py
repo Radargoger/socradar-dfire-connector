@@ -47,3 +47,13 @@ def test_reopen_reverts_only_alarms_the_connector_closed(cfg):
     df.cases[0]["status"] = "OPEN"
     c.sync_back(cfg, state, sr, df)
     assert [call[1] for call in sr.status_calls] == ["RESOLVED", None]  # None = revert to OPEN
+
+
+def test_writeback_off_logs_each_change_once(cfg, caplog):
+    sr, df, state = setup(cfg, writeback=False)
+    df.cases[0].update(status="CLOSED", updated_at="2026-01-07T00:00:00Z")
+    c._logged_pending.clear()
+    with caplog.at_level("INFO", logger="socradar-dfire"):
+        for _ in range(3):
+            c.sync_back(cfg, state, sr, df)
+    assert sum("would set" in r.message for r in caplog.records) == 1

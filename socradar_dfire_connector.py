@@ -572,6 +572,11 @@ def push_alarm(alarm: dict[str, Any], cfg: Config, state: State, dfire: DFIReCli
              f" ({result['indicators']} indicator(s))" if result.get("indicators") else "")
 
 
+# Pending changes already logged while write-back is off, (case id, updated_at): each is logged once
+# per run instead of on every pass.
+_logged_pending: set[tuple[int, str]] = set()
+
+
 def sync_back(cfg: Config, state: State, socradar: SOCRadarClient, dfire: DFIReClient) -> int:
     """DFIRe -> SOCRadar: mirror case close / reopen onto the case's alarm(s). Returns alarms changed."""
     now = datetime.now(timezone.utc)
@@ -603,7 +608,10 @@ def sync_back(cfg: Config, state: State, socradar: SOCRadarClient, dfire: DFIReC
         action = target or "OPEN (revert)"
         updated = datetime.fromisoformat(case["updated_at"].replace("Z", "+00:00"))
         if not cfg.writeback:
-            log.info("[writeback off] would set alarm(s) %s to %s: %s", todo, action, comment)
+            key = (int(case["id"]), case["updated_at"])
+            if key not in _logged_pending:
+                _logged_pending.add(key)
+                log.info("[writeback off] would set alarm(s) %s to %s: %s", todo, action, comment)
             unapplied.append(updated)
             continue
         ok, message = socradar.set_status(todo, target, comment)

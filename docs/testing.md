@@ -44,7 +44,9 @@ Write-back changes alarms on the SOCRadar platform: test it on one alarm, then r
 
 ## Last run
 
-DFIRe 1.20.0 (2026-12-08): unit tests 24 passed; first poll opened 4 cases with indicators,
+DFIRe 1.20.0 (2026-12-08): unit tests 25 passed (Python 3.9, 3.12, 3.13 in CI); first poll opened 4 cases with indicators,
 second poll none; with the state file deleted and one connector case closed, none; DFIRe dedup rule
 on, a forced second POST was `deduplicated`; the Docker image ran as `connector` and kept its state
-on `/data`.
+on `/data`. From a fresh clone, the README's Docker Compose and Python commands ran with a
+quoted playbook name and JSON map in `.env`. Not rerun on 1.20.0: write-back applied to SOCRadar
+(it was tested once on 1.19.2 with the pre-release code, on one alarm, then reverted).

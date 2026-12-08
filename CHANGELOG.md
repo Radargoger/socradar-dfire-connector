@@ -8,4 +8,5 @@
 - Playbooks matched by name; a missing default playbook stops the connector with the choices.
 - Optional write-back: DFIRe case close / reopen → SOCRadar alarm status.
 - Docker image (non-root, state on `/data`), Docker Compose file.
-- Tested with DFIRe 1.19.2 and 1.20.0.
+- Tested with DFIRe 1.20.0.
+- Write-back logs a pending change once per run while it is off.
