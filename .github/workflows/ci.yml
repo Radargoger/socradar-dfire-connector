@@ -10,14 +10,14 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # Official Python images: the runner's setup-python has no 3.9 on newer Ubuntu.
+    container: python:${{ matrix.python }}-slim
     strategy:
+      fail-fast: false
       matrix:
-        python: ["3.9", "3.12"]
+        python: ["3.9", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python }}
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q
 
