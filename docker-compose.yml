@@ -1,0 +1,13 @@
+services:
+  socradar-dfire-connector:
+    build: .
+    image: socradar-dfire-connector:1.0.0
+    env_file: .env
+    environment:
+      CONNECTOR_STATE_FILE: /data/socradar_dfire_state.json
+    volumes:
+      - connector-state:/data
+    restart: unless-stopped
+
+volumes:
+  connector-state:
