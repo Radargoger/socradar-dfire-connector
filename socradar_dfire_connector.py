@@ -67,8 +67,14 @@ DEFAULT_VERDICT_STATUS_MAP = {
     "indeterminate": "RESOLVED", "autoclosed": "RESOLVED", "duplicate": "DUPLICATE",
 }
 
-# Keys of SOCRadar `content` that may hold secrets and must never leave SOCRadar.
-SENSITIVE_CONTENT_KEYS = {"credential_details", "password", "source_full_content", "log_content_link"}
+# Keys of SOCRadar `content` that may hold secrets and must never leave SOCRadar. Matched on the
+# key name at every level of the content (case-insensitive): exact names, then name fragments.
+SENSITIVE_CONTENT_KEYS = {"credential_details", "source_full_content", "log_content_link", "cvv", "cvc", "cvv2",
+                          "pin", "card_expiry", "card_expiration", "exp_date"}
+SENSITIVE_KEY_PARTS = ("password", "passwd", "secret", "token", "cookie", "session", "api_key", "apikey",
+                       "private_key", "credential")
+# Card numbers are kept only as their last four digits.
+CARD_KEYS = {"card_number", "cardnumber", "card_no", "pan", "credit_card", "card"}
 
 
 # --------------------------------------------------------------------------- config
@@ -113,6 +119,10 @@ class Config:
         self.writeback = env("SOCRADAR_WRITEBACK", "false").lower() == "true"
         self.verdict_status_map = {k.lower(): v for k, v in
                                    (json.loads(env("DFIRE_VERDICT_STATUS_MAP") or "{}") or DEFAULT_VERDICT_STATUS_MAP).items()}
+
+        # DFIRe user IDs whose SOCRADAR-<id> cases are trusted at start, besides the connector's own
+        # account (e.g. a previous service account). Cases of other users are ignored.
+        self.trusted_user_ids = {int(x) for x in env("DFIRE_TRUSTED_USER_IDS", "").split(",") if x.strip().isdigit()}
 
         self.state_file = Path(env("CONNECTOR_STATE_FILE", "state/socradar_dfire_state.json"))
         self.poll_seconds = int(env("CONNECTOR_POLL_SECONDS", "300"))
@@ -289,7 +299,8 @@ class DFIReClient:
             resp = self.session.request(method, f"{self.cfg.dfire_url}{path}", timeout=60, **kwargs)
             if resp.status_code != 429:
                 return resp
-            wait = int(resp.headers.get("Retry-After", "10"))
+            retry_after = resp.headers.get("Retry-After", "10")
+            wait = min(int(retry_after), 300) if retry_after.isdigit() else 10
             log.warning("DFIRe busy (429), retry %d in %ss", attempt + 1, wait)
             time.sleep(wait)
         raise DFIReError(f"{method} {path}: still 429 after {self.MAX_RETRIES} attempts")
@@ -340,6 +351,19 @@ class DFIReClient:
                 return
             page += 1
 
+    def my_user_id(self) -> int:
+        """The DFIRe user the API key belongs to."""
+        resp = self._request("GET", "/api/my-profile/")
+        if resp.status_code != 200 or "user_id" not in resp.json():
+            raise DFIReError(f"GET /api/my-profile/ -> {resp.status_code}: {resp.text[:300]}")
+        return int(resp.json()["user_id"])
+
+    def case_detail(self, case_id: int) -> dict[str, Any]:
+        resp = self._request("GET", f"/api/cases/{case_id}/")
+        if resp.status_code != 200:
+            raise DFIReError(f"GET /api/cases/{case_id}/ -> {resp.status_code}: {resp.text[:300]}")
+        return resp.json()
+
     def case_types(self) -> dict[int, str]:
         """Playbooks of this installation, {id: name}."""
         resp = self._request("GET", "/api/case-types/", params={"page_size": 200})
@@ -381,12 +405,37 @@ def alarm_description(alarm: dict[str, Any], cfg: Config) -> str:
         parts.append(f"Response:\n{alarm['alarm_response']}")
     if details.get("alarm_default_mitigation_plan"):
         parts.append(f"Mitigation plan:\n{details['alarm_default_mitigation_plan']}")
-    content = {k: v for k, v in (alarm.get("content") or {}).items()
-               if k.lower() not in SENSITIVE_CONTENT_KEYS and v not in (None, "", [], {})}
+    content = {k: v for k, v in _redact(alarm.get("content") or {}).items() if v not in (None, "", [], {})}
     if content:
         parts.append("Technical details:\n" + "\n".join(f"- {k}: {v}" for k, v in sorted(content.items())))
     parts.append(f"Source: SOCRadar alarm {alarm.get('alarm_id')} (company {cfg.company_id})")
     return "\n\n".join(p for p in parts if p)
+
+
+def _is_sensitive(key: str) -> bool:
+    k = key.lower()
+    return k in SENSITIVE_CONTENT_KEYS or any(part in k for part in SENSITIVE_KEY_PARTS)
+
+
+def _mask_card(value: Any) -> str:
+    digits = re.sub(r"\D", "", str(value))
+    return f"**** {digits[-4:]}" if len(digits) >= 4 else "****"
+
+
+def _redact(value: Any) -> Any:
+    """Alarm content without secrets, at every level: sensitive keys dropped, card numbers masked."""
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            key = str(k)
+            if _is_sensitive(key):
+                continue
+            out[k] = _mask_card(v) if key.lower() in CARD_KEYS and v and not isinstance(v, (dict, list)) \
+                else _redact(v)
+        return out
+    if isinstance(value, list):
+        return [_redact(v) for v in value]
+    return value
 
 
 def build_case(alarm: dict[str, Any], cfg: Config) -> dict[str, Any]:
@@ -526,12 +575,16 @@ def poll_once(cfg: Config, state: State, socradar: SOCRadarClient, dfire: DFIReC
     return sent
 
 
-def seed_from_dfire(state: State, dfire: DFIReClient) -> int:
-    """Add to the state every alarm DFIRe already holds a case for (external_id SOCRADAR-<id>).
+def seed_from_dfire(state: State, dfire: DFIReClient, trusted_user_ids: set[int] | None = None) -> int:
+    """Add to the state every alarm the connector already opened a case for (external_id SOCRADAR-<id>).
 
-    Guards against duplicates when the state file is lost, reset or older than DFIRe's data.
-    Returns how many alarms were added.
+    Guards against duplicates when the state file is lost, reset or older than DFIRe's data. Only
+    cases created by the connector's own DFIRe account (or `trusted_user_ids`) count: anyone can type
+    SOCRADAR-<id> into a case, and such a case must neither hide the alarm nor, with write-back on,
+    let its closing change the alarm in SOCRadar. Returns how many alarms were added.
     """
+    trusted = {dfire.my_user_id()} | (trusted_user_ids or set())
+    foreign = set(state.data.setdefault("foreign_cases", []))
     added, page = 0, 1
     while True:
         resp = dfire._request("GET", "/api/cases/", params={"page_size": 100, "page": page})
@@ -540,15 +593,24 @@ def seed_from_dfire(state: State, dfire: DFIReClient) -> int:
         body = resp.json()
         for row in body.get("results", []):
             ext = row.get("external_id") or ""
-            if ext.startswith("SOCRADAR-") and ext[9:].isdigit() and not state.seen(int(ext[9:])):
-                state.data["alarms"][ext[9:]] = {"result": "existing", "case_id": row["id"],
-                                                  "case_number": row.get("case_number"), "at": _now_iso()}
-                added += 1
+            if not (ext.startswith("SOCRADAR-") and ext[9:].isdigit()) or state.seen(int(ext[9:])) \
+                    or row["id"] in foreign:
+                continue
+            detail = dfire.case_detail(row["id"])
+            attrs = detail.get("attributes") or {}
+            if detail.get("created_by") not in trusted or str(attrs.get("socradar_alarm_id")) != ext[9:]:
+                log.warning("case %s carries %s but was not opened by the connector; ignored",
+                            row.get("case_number"), ext)
+                foreign.add(row["id"])
+                continue
+            state.data["alarms"][ext[9:]] = {"result": "existing", "case_id": row["id"],
+                                              "case_number": row.get("case_number"), "at": _now_iso()}
+            added += 1
         if not body.get("next"):
             break
         page += 1
-    if added:
-        state.save()
+    state.data["foreign_cases"] = sorted(foreign)
+    state.save()
     return added
 
 
@@ -654,7 +716,7 @@ def main() -> None:
     if dfire:
         dfire.ping()
         resolve_case_types(cfg, dfire.case_types())
-        n = seed_from_dfire(state, dfire)
+        n = seed_from_dfire(state, dfire, cfg.trusted_user_ids)
         if n:
             log.info("state: %d alarm(s) already had a DFIRe case, added from DFIRe", n)
 

@@ -78,6 +78,8 @@ class FakeSOCRadar:
 class FakeDFIRe:
     """In-memory DFIRe: cases with external_id, optional dedup on socradar_alarm_id."""
 
+    USER_ID = 7  # the connector's service account
+
     def __init__(self, dedup_on_attribute: bool = False) -> None:
         self.cases: list[dict[str, Any]] = []
         self.indicators: list[tuple[int, dict[str, Any]]] = []
@@ -93,7 +95,8 @@ class FakeDFIRe:
         case_id = len(self.cases) + 1
         self.cases.append({"id": case_id, "case_number": f"CASE-{case_id:03d}", "status": "OPEN",
                            "external_id": payload["external_id"], "attributes": payload["attributes"],
-                           "updated_at": "2026-01-01T00:00:00Z", "outcome_verdict_name": None})
+                           "updated_at": "2026-01-01T00:00:00Z", "outcome_verdict_name": None,
+                           "created_by": self.USER_ID})
         return {"result": "created", "case_id": case_id, "case_number": f"CASE-{case_id:03d}"}
 
     def add_indicator(self, case_id: int, indicator: dict[str, Any]) -> bool:
@@ -108,6 +111,12 @@ class FakeDFIRe:
         rows = self.cases[(page - 1) * 2: page * 2]  # two per page, to exercise paging
         more = page * 2 < len(self.cases)
         return FakeResponse(200, {"results": rows, "next": "more" if more else None})
+
+    def my_user_id(self) -> int:
+        return self.USER_ID
+
+    def case_detail(self, case_id: int) -> dict[str, Any]:
+        return next(case for case in self.cases if case["id"] == case_id)
 
     def changed_cases(self, since):
         for case in self.cases:

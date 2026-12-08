@@ -62,3 +62,17 @@ def test_cves_become_software(cfg):
     a = alarm(9, main="Attack Surface Management", sub="Vulnerability",
               content={"issued_cves": ["cve-2024-12345", "CVE-2023-0001"]})
     assert sorted(i["value"] for i in c.extract_indicators(a, cfg)) == ["CVE-2023-0001", "CVE-2024-12345"]
+
+
+def test_secrets_and_card_data_never_reach_dfire(cfg):
+    a = alarm(10, main="Fraud Protection", sub="Credit Card Leak", content={
+        "card_number": "4111 1111 1111 1234", "cvv": "987", "bin": "411111",
+        "credential_details": [{"User": "u1", "Password": "hunter2", "URL": "https://x.test"}],
+        "nested": {"api_key": "sk-abc", "session_cookie": "c=1", "note": "kept"},
+        "items": [{"user_password": "pw-in-list", "domain_expiration_date": "2027-01-01"}],
+    })
+    text = c.build_case(a, cfg)["description"]
+    for secret in ("4111 1111 1111 1234", "987", "hunter2", "sk-abc", "c=1", "pw-in-list"):
+        assert secret not in text
+    assert "**** 1234" in text and "kept" in text and "2027-01-01" in text
+    assert all("4111" not in i["value"] for i in c.extract_indicators(a, cfg))

@@ -132,7 +132,8 @@ This setting applies to the whole DFIRe installation, so the connector leaves it
 | alarm date | a timeline event |
 | asset | an evidence item, only if `DFIRE_ASSET_ITEM_TYPE` is set |
 
-Credentials, passwords, full leak content and log links in the alarm are never sent to DFIRe.
+Credentials, passwords, tokens, cookies, full leak content, log links and card CVV / expiry in the
+alarm are never sent to DFIRe; card numbers only as their last four digits. See [SECURITY.md](SECURITY.md).
 
 **Playbook.** The first keyword found in the alarm type picks the playbook; otherwise
 "General Cyber Incident Under Investigation". Playbooks are matched by name at start; a renamed or
@@ -189,7 +190,10 @@ looks back `SOCRADAR_LOOKBACK_DAYS` (default 1). All pages are read.
 1. **State file.** Each alarm is recorded as soon as its case exists, before indicators are added,
    and skipped from then on. The overlapping windows cannot open a second case.
 2. **DFIRe is read at start.** Every case with `external_id` `SOCRADAR-<id>` (open, closed or
-   archived) is added to the state. A lost state file or a new machine does not re-create cases.
+   archived) that the connector's own DFIRe account created is added to the state. A lost state file
+   or a new machine does not re-create cases. A case someone else typed that ID into is ignored. If
+   you move the connector to another service account, put the old account's user ID in
+   `DFIRE_TRUSTED_USER_IDS`.
 3. **Optional DFIRe rule** (step 6), for several connectors on one DFIRe.
 
 With Docker the state file is on the `connector-state` volume.
@@ -219,6 +223,7 @@ All settings are environment variables; `.env.example` lists them with comments.
 | `DFIRE_TAGS` | `socradar` | comma-separated |
 | `SOCRADAR_WRITEBACK` | `false` | |
 | `DFIRE_VERDICT_STATUS_MAP` | built-in | JSON verdict → status |
+| `DFIRE_TRUSTED_USER_IDS` | | earlier connector accounts, comma-separated user IDs |
 | `CONNECTOR_STATE_FILE` | `state/socradar_dfire_state.json` | `/data/…` in Docker |
 | `CONNECTOR_POLL_SECONDS` | `300` | |
 
@@ -233,6 +238,11 @@ All settings are environment variables; `.env.example` lists them with comments.
 | `DFIRe busy (429)` | DFIRe limits concurrent API-key requests; the connector waits and retries |
 | `alarm … -> dropped` | a DFIRe drop rule refused the case |
 | `alarm … -> deduplicated CASE-…` | DFIRe added the alarm to an open case (step 6) |
+
+## Security
+
+What is sent, what is kept and the trust model: [SECURITY.md](SECURITY.md). Report issues
+privately through **Security → Report a vulnerability**.
 
 ## Development
 

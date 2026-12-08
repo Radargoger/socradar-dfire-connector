@@ -10,3 +10,5 @@
 - Docker image (non-root, state on `/data`), Docker Compose file.
 - Tested with DFIRe 1.20.0.
 - Write-back logs a pending change once per run while it is off.
+- Alarm details are redacted at every level: secrets, tokens, cookies, CVV dropped, card numbers masked.
+- At start, only cases created by the connector's own DFIRe account are trusted.
